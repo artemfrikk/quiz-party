@@ -15,7 +15,7 @@ export function slideErrors(s) {
       if (opts.slice(0, last).some((o) => !filled(o))) e.push('Пропущен вариант в середине');
     } else if (!(s.accepted ?? []).some(filled)) e.push('Добавьте хотя бы один правильный ответ');
   }
-  if (m?.kind === 'video') {
+  if (['video', 'audio'].includes(m?.kind)) {
     if (m.pauseAt != null && m.pauseAt <= (m.start ?? 0)) e.push('Пауза должна быть позже начала');
     if (m.end != null && m.end <= (m.pauseAt ?? m.start ?? 0)) e.push('Конец должен быть позже паузы/начала');
   }

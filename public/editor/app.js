@@ -153,7 +153,7 @@ function renderSlideList() {
   if (!quiz) return;
   const items = quiz.slides.map((s, i) => {
     const bad = slideErrors(s).length > 0;
-    const icon = s.media?.kind === 'video' ? '🎬 ' : s.media?.kind === 'image' ? '🖼 ' : '';
+    const icon = s.media?.kind === 'audio' ? '♫ ' : s.media?.kind === 'video' ? '🎬 ' : s.media?.kind === 'image' ? '🖼 ' : '';
     const el = h('div', { class: 'item' + (i === sel ? ' on' : '') + (bad ? ' bad' : ''), draggable: 'true', onclick: () => { sel = i; renderSlideList(); renderForm(); } },
       h('span', { class: 'num' }, i + 1),
       h('span', { class: 'txt' }, icon + (s.text?.trim() || '(без текста)')),
@@ -244,12 +244,12 @@ function textEditor(s, upd) {
 
 // ---------- медиа ----------
 function mediaSection(s, upd) {
-  const box = h('div', { class: 'fieldset' }, h('h3', {}, 'Картинка, гифка или видео'));
+  const box = h('div', { class: 'fieldset' }, h('h3', {}, 'Картинка, видео или аудио'));
   const m = s.media;
   if (!m) {
-    const input = h('input', { type: 'file', accept: 'image/*,video/*', class: 'hidden', onchange: (e) => e.target.files[0] && upload(e.target.files[0]) });
+    const input = h('input', { type: 'file', accept: 'image/*,video/*,.mp3,.wav', class: 'hidden', onchange: (e) => e.target.files[0] && upload(e.target.files[0]) });
     const bar = h('div', { class: 'progress hidden' }, h('i'));
-    const drop = h('div', { class: 'drop', onclick: () => input.click() }, 'Перетащите файл сюда или нажмите, чтобы выбрать', h('div', { class: 'hint' }, 'JPG, PNG, GIF, MP4, WebM'));
+    const drop = h('div', { class: 'drop', onclick: () => input.click() }, 'Перетащите файл сюда или нажмите, чтобы выбрать', h('div', { class: 'hint' }, 'JPG, PNG, GIF, MP4, WebM, MP3, WAV'));
     drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
     drop.addEventListener('dragleave', () => drop.classList.remove('over'));
     drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); });
@@ -263,8 +263,9 @@ function mediaSection(s, upd) {
     box.append(input, drop, bar, h('div', { class: 'inline' }, yt, h('button', { onclick: addYt }, 'Добавить видео')));
 
     function upload(file) {
+      const isAudio = /\.(mp3|wav)$/i.test(file.name);
       const isVideo = file.type.startsWith('video/');
-      if (!isVideo && !file.type.startsWith('image/')) return toast('Нужна картинка или видео');
+      if (!isAudio && !isVideo && !file.type.startsWith('image/')) return toast('Выберите картинку, видео, MP3 или WAV');
       const fd = new FormData();
       fd.append('file', file);
       const xhr = new XMLHttpRequest();
@@ -275,7 +276,7 @@ function mediaSection(s, upd) {
         bar.classList.add('hidden');
         if (xhr.status !== 200) return toast('Не удалось загрузить файл');
         const { src } = JSON.parse(xhr.responseText);
-        s.media = isVideo ? { kind: 'video', source: 'file', src, start: 0, pauseAt: null, end: null } : { kind: 'image', src };
+        s.media = isVideo || isAudio ? { kind: isAudio ? 'audio' : 'video', source: 'file', src, start: 0, pauseAt: null, end: null } : { kind: 'image', src };
         upd(); renderForm();
       };
       xhr.onerror = () => { bar.classList.add('hidden'); toast('Ошибка загрузки'); };
@@ -291,7 +292,7 @@ function mediaSection(s, upd) {
   }
 
   // видео
-  const holder = h('div', { class: 'player' });
+  const holder = h('div', { class: m.kind === 'audio' ? 'audio-preview' : 'player' });
   const fmt = (v) => (v == null ? '' : String(v));
   const numIn = (key, ph) => h('input', { type: 'number', min: 0, step: 0.1, value: fmt(m[key]), placeholder: ph, oninput: (e) => { m[key] = e.target.value === '' ? (key === 'start' ? 0 : null) : Math.max(0, Number(e.target.value)); upd(); } });
   const inputs = { start: numIn('start', '0'), pauseAt: numIn('pauseAt', 'нет'), end: numIn('end', 'до конца') };
@@ -310,8 +311,8 @@ function mediaSection(s, upd) {
   box.append(
     holder,
     h('div', { class: 'hint' }, s.type === 'question'
-      ? 'Ролик играет от «начала» до «паузы», замирает, и появляется вопрос. После «Показать ответ» он продолжается до «конца». Найдите момент в плеере и нажмите кнопку.'
-      : 'Ролик играет от «начала» до «конца».'),
+      ? 'Фрагмент играет от «начала» до «паузы», замирает, и появляется вопрос. После «Показать ответ» он продолжается до «конца». Найдите момент в плеере и нажмите кнопку.'
+      : 'Фрагмент играет от «начала» до «конца».'),
     h('div', { class: 'marks' }, marks),
     h('div', { class: 'inline' },
       h('button', { onclick: () => player?.playSegment(m.start ?? 0, s.type === 'question' ? (m.pauseAt ?? m.end) : m.end) }, s.type === 'question' ? '▶ Проверить до паузы' : '▶ Проверить'),
@@ -326,7 +327,7 @@ function mediaSection(s, upd) {
       if (quiz?.slides[sel]?.id !== slideId || !holder.isConnected) { p.destroy(); return; }
       player = p;
     } catch {
-      holder.replaceChildren(h('div', { class: 'hint', style: { padding: '16px' } }, m.source === 'youtube' ? 'Не удалось загрузить YouTube (нет интернета или видео запрещено встраивать). Время можно ввести вручную.' : 'Не удалось открыть видео.'));
+      holder.replaceChildren(h('div', { class: 'hint', style: { padding: '16px' } }, m.source === 'youtube' ? 'Не удалось загрузить YouTube (нет интернета или видео запрещено встраивать). Время можно ввести вручную.' : 'Не удалось открыть медиафайл.'));
     }
   });
   return box;

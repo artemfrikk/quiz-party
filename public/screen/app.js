@@ -98,7 +98,7 @@ function dropMedia() {
 
 function startSegment() {
   const m = s?.slide?.media;
-  if (!player || m?.kind !== 'video') return;
+  if (!player || !['video', 'audio'].includes(m?.kind)) return;
   const isQ = s.slide.type === 'question' && m.pauseAt != null;
   if (isQ && (s.phase === 'reveal')) player.playSegment(m.pauseAt, m.end ?? null);
   else if (isQ && s.phase !== 'slide') player.show(m.pauseAt);
@@ -141,7 +141,7 @@ function renderSlide() {
     $('#s-text').textContent = sl.text;
     view.className = 'view on ' + sl.type + (sl.media ? '' : ' text-only');
     buildMedia(sl);
-  } else if (s.phase === 'reveal' && lastPhase !== 'reveal' && sl.media?.kind === 'video' && sl.media.pauseAt != null) {
+  } else if (s.phase === 'reveal' && lastPhase !== 'reveal' && ['video', 'audio'].includes(sl.media?.kind) && sl.media.pauseAt != null) {
     startSegment();
   }
   view.classList.toggle('reveal', s.phase === 'reveal');

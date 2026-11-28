@@ -216,7 +216,7 @@ function primaryAction() {
 function mediaLine(m) {
   if (!m) return null;
   if (m.kind === 'image') return h('img', { src: mediaUrl(s.quizName, m.src), alt: '' });
-  const where = m.source === 'youtube' ? 'YouTube' : 'Видеофайл';
+  const where = m.source === 'youtube' ? 'YouTube' : m.kind === 'audio' ? 'Аудиофайл' : 'Видеофайл';
   const fmt = (t) => (t == null ? 'конец' : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`);
   return h('div', { class: 'media' }, `🎬 ${where}: ${fmt(m.start ?? 0)} → ${m.pauseAt != null ? `пауза ${fmt(m.pauseAt)} → ` : ''}${fmt(m.end)}`);
 }
@@ -251,7 +251,7 @@ function renderGame() {
     ].filter(Boolean));
   }
 
-  const isVideo = sl?.media?.kind === 'video' && !['lobby', 'final', 'scores'].includes(s.phase);
+  const isVideo = ['video', 'audio'].includes(sl?.media?.kind) && !['lobby', 'final', 'scores'].includes(s.phase);
   $('#video-ctl').classList.toggle('hidden', !isVideo);
   $('#video-warn').classList.toggle('hidden', !s.videoError);
   $('#video-blocked').classList.toggle('hidden', !s.videoBlocked);
@@ -260,7 +260,7 @@ function renderGame() {
   qw.replaceChildren(...(s.quizWarnings ?? []).map((w) => h('div', {}, `⚠ Слайд ${w.index + 1}: ${w.errors.join('; ')}`)));
 
   const asking = ['question', 'closed', 'reveal'].includes(s.phase) && sl?.type === 'question';
-  $('#answered').textContent = asking ? `Ответили ${s.answeredCount} из ${s.totalCount}` : (s.phase === 'slide' && sl?.type === 'question' && sl.media?.kind === 'video' && sl.media.pauseAt != null ? 'Вопрос появится сам, когда видео дойдёт до паузы' : '');
+  $('#answered').textContent = asking ? `Ответили ${s.answeredCount} из ${s.totalCount}` : (s.phase === 'slide' && sl?.type === 'question' && ['video', 'audio'].includes(sl.media?.kind) && sl.media.pauseAt != null ? 'Вопрос появится сам, когда фрагмент дойдёт до паузы' : '');
 
   const [label, fn] = primaryAction();
   const primary = $('#primary');

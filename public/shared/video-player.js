@@ -48,7 +48,7 @@ export async function createPlayer(container, media, quizName, opts = {}) {
 
   container.innerHTML = '';
   const holder = document.createElement('div');
-  holder.className = 'vp';
+  holder.className = media.kind === 'audio' ? 'audio-player' : 'vp';
   container.append(holder);
 
   if (media.source === 'youtube') {
@@ -88,7 +88,7 @@ export async function createPlayer(container, media, quizName, opts = {}) {
       });
     });
   } else {
-    const v = document.createElement('video');
+    const v = document.createElement(media.kind === 'audio' ? 'audio' : 'video');
     v.src = mediaUrl(quizName, media.src);
     v.preload = 'auto';
     v.playsInline = true;
