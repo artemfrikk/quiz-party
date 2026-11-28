@@ -71,6 +71,30 @@ test('full round, screen never sees answer before reveal, adjust', async () => {
   assert.equal((await emit(host, 'host:cmd', { type: 'bogus' })).error, 'UnknownCommand');
 });
 
+test('restart lets a player answer a previously completed question again', async () => {
+  const { srv, dataDir } = await setup();
+  servers.push(srv);
+  const host = connect(srv.url);
+  await emit(host, 'host:hello');
+  const command = async (type, args = {}) => {
+    assert.equal((await emit(host, 'host:cmd', { type, ...args })).ok, true);
+  };
+  await command('loadQuiz', { name: 'Сервер' });
+  const phone = connect(srv.url);
+  await emit(phone, 'player:join', { name: 'Аня' });
+  for (let pass = 0; pass < 2; pass++) {
+    await command('next');
+    await command('startQuestion');
+    assert.equal((await emit(phone, 'player:answer', { value: 1 })).accepted, true);
+    await command('reveal');
+    await command('restartGame');
+    const saved = JSON.parse(await fs.readFile(path.join(dataDir, 'game-state.json'), 'utf8'));
+    assert.equal(saved.phase, 'lobby');
+    assert.deepEqual(saved.rounds, {});
+    assert.deepEqual(saved.revealed, []);
+  }
+});
+
 test('http endpoints', async () => {
   const { srv } = await setup();
   servers.push(srv);

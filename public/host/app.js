@@ -123,6 +123,15 @@ $('#open-screen').addEventListener('click', () => {
   const w = window.open('/screen/', 'quiz-screen', 'popup,width=1280,height=720');
   if (!w) toast('Браузер заблокировал окно — разрешите всплывающие окна');
 });
+$('#restart-game').addEventListener('click', () => {
+  const message = s.noGame
+    ? 'Начать сохранённый квиз с нуля? Участники смогут заново войти по QR-коду.'
+    : 'Начать квиз заново? Все ответы, голоса и очки будут сброшены. Игроки и команды останутся.';
+  if (confirm(message)) {
+    if (s.noGame) cmd('restartGame');
+    else nav('restartGame');
+  }
+});
 $('#resume-btn').addEventListener('click', () => cmd('resume'));
 $('#csv').addEventListener('click', (e) => { if (!s || s.noGame) { e.preventDefault(); toast('Игра ещё не загружена'); } });
 
@@ -384,6 +393,7 @@ function render() {
   addr.replaceChildren(...urls.map((u) => h('option', { value: u.url }, u.label)));
   addr.value = s.baseUrl;
 
+  $('#restart-game').classList.toggle('hidden', Boolean(s.noGame && !s.hasSavedGame));
   $('#resume').classList.toggle('hidden', !s.hasSavedGame);
   $('#nogame').classList.toggle('hidden', !s.noGame);
   $('#main').classList.toggle('hidden', Boolean(s.noGame));

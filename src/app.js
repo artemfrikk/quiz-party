@@ -325,6 +325,17 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
       newGame(quiz, name);
       hasSavedGame = false;
     },
+    restartGame() {
+      if (game) {
+        newGame(game.quiz, game.quizName);
+      } else {
+        if (!hasSavedGame) throw new Error('NoGame');
+        const saved = JSON.parse(fs.readFileSync(savedFile, 'utf8'));
+        fs.copyFileSync(savedFile, path.join(dataDir, 'game-state.prev.json'));
+        newGame(saved.quiz, saved.quizName);
+        hasSavedGame = false;
+      }
+    },
     async resume() {
       const data = JSON.parse(await fsp.readFile(savedFile, 'utf8'));
       game = Game.fromJSON(data);
@@ -365,7 +376,7 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
       return { noChange: true };
     },
   };
-  const NEEDS_GAME = new Set(Object.keys(commands).filter((k) => !['loadQuiz', 'resume', 'setBaseUrl', 'setShowQr', 'video'].includes(k)));
+  const NEEDS_GAME = new Set(Object.keys(commands).filter((k) => !['loadQuiz', 'restartGame', 'resume', 'setBaseUrl', 'setShowQr', 'video'].includes(k)));
 
   // ---------- сокеты ----------
   io.on('connection', (socket) => {
