@@ -468,7 +468,10 @@ export class Game {
       players: this.playersList().map(({ id, name, teamId, connected }) => ({ id, name, teamId, connected })),
       teams: this.teamsList(),
     };
-    if (showAnswer) v.distribution = this.distribution();
+    if (showAnswer) {
+      if (v.slide?.answerType === 'text') v.slide.accepted = v.slide.accepted.slice(0, 1);
+      v.distribution = this.distribution();
+    }
     if (this.phase === 'scores' || this.phase === 'final') v.scoreboard = this.scoreboard();
     return v;
   }

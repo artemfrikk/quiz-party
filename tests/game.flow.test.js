@@ -74,6 +74,21 @@ test('screen and player views hide answer until reveal', () => {
   assert.equal(g.playerView(ids[0], 0).result.correct, true);
 });
 
+test('text reveal shows the first accepted spelling and scores alternatives', () => {
+  const slide = { ...quiz.slides[2], accepted: ['Украли', 'Своровали'] };
+  const g = new Game({ ...quiz, slides: [slide] }, 'Flow');
+  const playerId = g.join({ name: 'P1' }).playerId;
+  g.goTo(0);
+  g.startQuestion(0);
+  g.submitAnswer(playerId, 'своровали', 10);
+  g.reveal();
+
+  assert.deepEqual(g.screenView(10).slide.accepted, ['Украли']);
+  assert.deepEqual(g.hostView(10).slide.accepted, ['Украли', 'Своровали']);
+  assert.equal(g.playerView(playerId, 10).result.correctText, 'Украли');
+  assert.equal(g.playerView(playerId, 10).result.points, 100);
+});
+
 test('override text answer', () => {
   const { g, ids } = setup(1);
   g.goTo(2);

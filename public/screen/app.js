@@ -162,7 +162,7 @@ function renderSlide() {
         dist && h('span', { class: 'n' }, dist[i]));
     }));
   } else if (s.phase === 'reveal') {
-    opts.replaceChildren(h('div', { class: 'text-reveal' }, (sl.accepted ?? []).join(' / ')));
+    opts.replaceChildren(h('div', { class: 'text-reveal' }, sl.accepted?.[0] ?? ''));
   } else {
     opts.replaceChildren(h('div', { class: 'text-wait' }, 'Пишите ответ на телефоне ✍️'));
   }

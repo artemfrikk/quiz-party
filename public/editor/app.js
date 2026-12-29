@@ -237,7 +237,7 @@ function choiceEditor(s, upd) {
 
 function textEditor(s, upd) {
   return h('div', { class: 'fieldset' },
-    h('label', {}, 'Правильные ответы — каждый с новой строки', h('textarea', { value: (s.accepted ?? []).join('\n'), placeholder: 'украли\nсворовали', oninput: (e) => { s.accepted = e.target.value.split('\n'); upd(); } })),
+    h('label', {}, 'Правильные ответы (на экране покажется первая строка)', h('textarea', { value: (s.accepted ?? []).join('\n'), placeholder: 'украли\nсворовали', oninput: (e) => { s.accepted = e.target.value.split('\n'); upd(); } })),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(s.numeric), onchange: (e) => { s.numeric = e.target.checked; upd(); } }), 'Ответ — число (сравнивать только число: «10 лет» = «десять»)'),
     h('div', { class: 'hint' }, 'Регистр, ё/е, знаки препинания и мелкие опечатки не важны. «10» и «десять» считаются одинаково.'));
 }
