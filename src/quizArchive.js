@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import yazl from 'yazl';
 import yauzl from 'yauzl';
-import { isSafeName, mediaDir } from './quizStore.js';
+import { isQuiz, isSafeName, mediaDir } from './quizStore.js';
 
 const MAX_TOTAL = 2 * 1024 ** 3;
 const MAX_QUIZ_JSON = 5 * 1024 ** 2;
@@ -75,11 +75,18 @@ async function listEntries(zipfile) {
   });
 }
 
-function uniqueName(dir, base) {
-  if (!fs.existsSync(path.join(dir, base))) return base;
-  for (let n = 2; ; n++) {
-    const candidate = `${base} (${n})`.slice(-80);
-    if (!fs.existsSync(path.join(dir, candidate))) return candidate;
+async function publishImport(tmp, dir, base) {
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? '' : ` (${n})`;
+    const name = base.slice(0, 80 - suffix.length) + suffix;
+    const dest = path.join(dir, name);
+    if (fs.existsSync(dest)) continue;
+    try {
+      await fsp.rename(tmp, dest);
+      return name;
+    } catch (e) {
+      if (!['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(e.code) || !fs.existsSync(dest)) throw e;
+    }
   }
 }
 
@@ -122,14 +129,13 @@ export async function importQuiz(dir, zipPath, suggestedName) {
 
     let quiz;
     try { quiz = JSON.parse((await readAll(zipfile, quizEntry, MAX_QUIZ_JSON)).toString('utf8')); } catch { throw new Error('BadArchive'); }
-    if (!quiz || typeof quiz !== 'object' || !Array.isArray(quiz.slides)) throw new Error('BadArchive');
+    if (!isQuiz(quiz)) throw new Error('BadArchive');
 
     await fsp.mkdir(path.join(tmp, 'media'), { recursive: true });
     await fsp.writeFile(path.join(tmp, 'quiz.json'), JSON.stringify(quiz, null, 2), 'utf8');
     for (const { e, file } of media) await extract(zipfile, e, path.join(tmp, 'media', file));
 
-    const name = uniqueName(dir, nameFromArchive(suggestedName));
-    await fsp.rename(tmp, path.join(dir, name));
+    const name = await publishImport(tmp, dir, nameFromArchive(suggestedName));
     return { name };
   } catch (err) {
     await fsp.rm(tmp, { recursive: true, force: true });

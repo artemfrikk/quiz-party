@@ -83,7 +83,7 @@ export async function createPlayer(container, media, quizName, opts = {}) {
             });
           },
           onError: (e) => { clearTimeout(timeout); onError?.(new Error('YouTubeError ' + e.data)); reject(new Error('YouTubeError')); },
-          onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) onEnded?.(); },
+          onStateChange: (e) => { if (e.data === YT.PlayerState.ENDED) ended(); },
         },
       });
     });
@@ -94,7 +94,7 @@ export async function createPlayer(container, media, quizName, opts = {}) {
     v.playsInline = true;
     v.controls = controls;
     holder.append(v);
-    v.addEventListener('ended', () => onEnded?.());
+    v.addEventListener('ended', ended);
     v.addEventListener('error', () => { if (!destroyed) onError?.(new Error('VideoError')); });
     v.addEventListener('timeupdate', check);
     impl = {
@@ -106,6 +106,11 @@ export async function createPlayer(container, media, quizName, opts = {}) {
       destroy: () => { v.pause(); v.removeAttribute('src'); v.load(); },
       el: v,
     };
+  }
+
+  function ended() {
+    target = null;
+    if (!destroyed) onEnded?.();
   }
 
   function check() {
@@ -143,7 +148,7 @@ export async function createPlayer(container, media, quizName, opts = {}) {
       destroyed = true;
       cancelAnimationFrame(raf);
       try { impl.destroy(); } catch { /* уже уничтожен */ }
-      container.innerHTML = '';
+      holder.remove();
     },
   };
 }

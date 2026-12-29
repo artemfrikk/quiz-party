@@ -1,5 +1,6 @@
 // Квизы: папки quizzes/<имя>/quiz.json + media/
 import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
 export function isSafeName(name) {
@@ -18,6 +19,27 @@ function check(name) {
 
 const quizDir = (dir, name) => path.join(dir, name);
 export const mediaDir = (dir, name) => { check(name); return path.join(dir, name, 'media'); };
+
+export function isQuiz(quiz) {
+  if (!Array.isArray(quiz?.slides) || (quiz.title != null && typeof quiz.title !== 'string')) return false;
+  const ids = new Set();
+  const strings = (values) => Array.isArray(values) && values.every((v) => typeof v === 'string');
+  for (const slide of quiz.slides) {
+    if (!slide || typeof slide.id !== 'string' || !slide.id || ids.has(slide.id) || Object.hasOwn(Object.prototype, slide.id)) return false;
+    ids.add(slide.id);
+    if (slide.text != null && typeof slide.text !== 'string') return false;
+    if (slide.media != null && (!['image', 'video', 'audio'].includes(slide.media.kind) || typeof slide.media.src !== 'string')) return false;
+    if (slide.type === 'info') continue;
+    if (slide.type !== 'question') return false;
+    if (slide.accepted != null && !strings(slide.accepted)) return false;
+    if (slide.answerType === 'choice') {
+      if (!strings(slide.options) || slide.options.length > 4) return false;
+    } else if (slide.answerType !== 'text') return false;
+    if (slide.points != null && (!Number.isFinite(slide.points) || slide.points < 0)) return false;
+    if (slide.timeLimit != null && (!Number.isFinite(slide.timeLimit) || slide.timeLimit < 0 || slide.timeLimit > 2147483)) return false;
+  }
+  return true;
+}
 
 async function exists(p) {
   try { await fs.access(p); return true; } catch { return false; }
@@ -40,16 +62,38 @@ export async function loadQuiz(dir, name) {
   check(name);
   const file = path.join(quizDir(dir, name), 'quiz.json');
   if (!(await exists(file))) throw new Error('NotFound');
-  return JSON.parse(await fs.readFile(file, 'utf8'));
+  const quiz = JSON.parse(await fs.readFile(file, 'utf8'));
+  if (!isQuiz(quiz)) throw new Error('BadQuiz');
+  return quiz;
 }
+
+const pendingSaves = new Map();
 
 export async function saveQuiz(dir, name, quiz) {
   check(name);
+  const target = path.resolve(dir, name);
+  const key = process.platform === 'win32' || process.platform === 'darwin' ? target.toLowerCase() : target;
+  const previous = pendingSaves.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => {}).then(() => writeQuiz(dir, name, quiz));
+  pendingSaves.set(key, next);
+  try {
+    await next;
+  } finally {
+    if (pendingSaves.get(key) === next) pendingSaves.delete(key);
+  }
+}
+
+async function writeQuiz(dir, name, quiz) {
+  check(name);
   await fs.mkdir(mediaDir(dir, name), { recursive: true });
   const file = path.join(quizDir(dir, name), 'quiz.json');
-  const tmp = file + '.tmp';
-  await fs.writeFile(tmp, JSON.stringify(quiz, null, 2), 'utf8');
-  await fs.rename(tmp, file);
+  const tmp = file + '.' + randomUUID() + '.tmp';
+  try {
+    await fs.writeFile(tmp, JSON.stringify(quiz, null, 2), 'utf8');
+    await fs.rename(tmp, file);
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+  }
 }
 
 export async function duplicateQuiz(dir, name, newName) {

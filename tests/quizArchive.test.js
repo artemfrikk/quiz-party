@@ -69,3 +69,12 @@ test('nameFromArchive', () => {
   assert.equal(nameFromArchive('a/b.zip'), 'b');
   assert.equal(nameFromArchive('...zip'), 'Квиз');
 });
+
+test('concurrent imports of the same quiz get distinct names', async () => {
+  const dir = await tmp();
+  const zipPath = path.join(await tmp(), 'quiz.zip');
+  await makeZip(zipPath, [['quiz.json', JSON.stringify(quiz)]]);
+  const results = await Promise.all(Array.from({ length: 5 }, () => importQuiz(dir, zipPath, 'Квиз')));
+  assert.equal(new Set(results.map((r) => r.name)).size, 5);
+  assert.equal((await listQuizzes(dir)).length, 5);
+});

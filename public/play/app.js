@@ -48,7 +48,10 @@ function render(s) {
     return;
   }
   renderBar(s);
-  const key = [s.phase, s.index, s.myAnswer !== null, s.result?.correct, s.result?.points, s.captainMode, s.me.isCaptain].join('|');
+  const team = s.mode === 'teams' && s.me.teamPlace != null;
+  const scoreKey = s.phase === 'scores' ? [team ? s.me.teamPlace : s.me.place, team ? s.me.teamScore : s.me.score]
+    : s.phase === 'final' ? [team ? s.me.teamPlace : s.me.place] : null;
+  const key = JSON.stringify([s.phase, s.index, s.slide?.id, s.myAnswer, s.result, s.captainMode, s.me.teamName, s.me.isCaptain, s.me.captainName, scoreKey]);
   if (key !== bodyKey) {
     bodyKey = key;
     app.replaceChildren(...body(s).filter(Boolean));
@@ -117,8 +120,12 @@ function body(s) {
         ),
       )];
     }
-    case 'scores':
-      return [center(h('div', { class: 'emoji' }, '📊'), h('div', { class: 'big' }, `${s.me.place} место`), h('p', { class: 'muted' }, `${s.me.score} очков`))];
+    case 'scores': {
+      const team = s.mode === 'teams' && s.me.teamPlace != null;
+      const place = team ? s.me.teamPlace : s.me.place;
+      const score = team ? s.me.teamScore : s.me.score;
+      return [center(h('div', { class: 'emoji' }, '📊'), h('div', { class: 'big' }, `${place} место`), h('p', { class: 'muted' }, `${score} очков`))];
+    }
     case 'final': {
       const place = s.mode === 'teams' && s.me.teamPlace ? s.me.teamPlace : s.me.place;
       return [center(h('div', { class: 'emoji' }, place === 1 ? '🏆' : place <= 3 ? '🥉' : '🎈'), h('div', { class: 'big' }, `Итог: ${place} место`), h('p', { class: 'muted' }, 'Спасибо за игру!'))];
@@ -137,7 +144,8 @@ const voting = (s) => s.captainMode && s.me.teamName && !s.me.isCaptain;
 
 async function send(value, btns) {
   btns.forEach((b) => (b.disabled = true));
-  const r = await emit(socket, 'player:answer', { value });
+  const at = { quizName: state.quizName, slideId: state.slide?.id };
+  const r = await emit(socket, 'player:answer', { value, at });
   if (r?.vote) btns.forEach((b) => (b.disabled = false)); // голос можно поменять
   if (!r?.accepted) {
     btns.forEach((b) => (b.disabled = false));

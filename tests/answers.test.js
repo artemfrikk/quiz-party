@@ -31,3 +31,13 @@ test('text answers', () => {
   assert.equal(isTextCorrect('примерно одиннадцать', t(['10'], true)), false);
   assert.equal(isTextCorrect('', t(['украли'])), false);
 });
+
+test('negative answers keep their sign', () => {
+  for (const numeric of [false, true]) {
+    assert.equal(isTextCorrect('10', t(['-10'], numeric)), false);
+    assert.equal(isTextCorrect('минус десять', t(['-10'], numeric)), true);
+    assert.equal(isTextCorrect('−1,5', t(['-1.5'], numeric)), true);
+  }
+  assert.equal(normalize('COVID-19'), 'covid 19');
+  assert.equal(normalize('constructor'), 'constructor');
+});

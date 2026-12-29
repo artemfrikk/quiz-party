@@ -33,3 +33,12 @@ test('duplicate copies media, delete removes', async () => {
   await deleteQuiz(dir, 'A');
   assert.deepEqual((await listQuizzes(dir)).map((q) => q.name), ['B']);
 });
+
+test('concurrent saves do not share the temporary file', async () => {
+  const dir = await tmp();
+  const versions = Array.from({ length: 8 }, (_, i) => ({ ...quiz, title: String(i).repeat(10000) }));
+  await Promise.all(versions.map((q) => saveQuiz(dir, 'A', q)));
+  const quizAfterSave = await loadQuiz(dir, 'A');
+  assert.ok(versions.some((q) => q.title === quizAfterSave.title));
+  assert.deepEqual(await fs.readdir(path.join(dir, 'A')), ['media', 'quiz.json']);
+});

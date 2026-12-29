@@ -105,7 +105,7 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
   api.put('/quizzes/:name', async (req, res) => {
     try {
       const q = req.body;
-      if (!q || typeof q !== 'object' || !Array.isArray(q.slides)) throw new Error('BadQuiz');
+      if (!store.isQuiz(q)) throw new Error('BadQuiz');
       const directory = quizzesDir;
       await store.saveQuiz(directory, req.params.name, q);
       if (directory === quizzesDir && game?.phase === 'lobby' && game.quizName === req.params.name) {
@@ -377,9 +377,9 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
         if (s.data.playerId === id) { s.data.playerId = null; s.emit('removed'); }
       }
     },
-    goTo({ index }) { game.goTo(index); clearTimeout(timer); },
-    next() { game.next(); clearTimeout(timer); },
-    prev() { game.prev(); clearTimeout(timer); },
+    goTo({ index }) { if (game.goTo(index)) clearTimeout(timer); },
+    next() { if (game.next()) clearTimeout(timer); },
+    prev() { if (game.prev()) clearTimeout(timer); },
     startQuestion() { startQuestion(); },
     closeAnswers() { game.closeAnswers(); clearTimeout(timer); },
     reveal() { game.reveal(); clearTimeout(timer); },
@@ -410,7 +410,8 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
 
     socket.on('host:cmd', async (msg, cb) => {
       if (socket.data.role !== 'host') return ack(cb, { ok: false, error: 'NotHost' });
-      const fn = commands[msg?.type];
+      if (updateState.busy) return ack(cb, { ok: false, error: 'Updating' });
+      const fn = Object.hasOwn(commands, msg?.type) ? commands[msg.type] : null;
       // защита от двойного нажатия: команда относится к состоянию, которое ведущий видел
       if (msg?.at && game && (msg.at.index !== game.index || msg.at.phase !== game.phase)) return ack(cb, { ok: false, error: 'Stale' });
       if (!fn) return ack(cb, { ok: false, error: 'UnknownCommand' });
@@ -441,7 +442,8 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
       if (msg?.event === 'error') videoError = s?.id ?? null;
       if (msg?.event === 'blocked') videoBlocked = s?.id ?? null;
       if (msg?.event === 'playing' && videoBlocked === s?.id) videoBlocked = null;
-      if ((msg?.event === 'reachedPause' || msg?.event === 'error') && s?.type === 'question' && game.phase === 'slide') startQuestion();
+      const reachedPause = msg?.event === 'reachedPause' || (msg?.event === 'ended' && s?.media?.pauseAt != null);
+      if ((reachedPause || msg?.event === 'error') && s?.type === 'question' && game.phase === 'slide') startQuestion();
       changed();
     });
 
@@ -467,7 +469,10 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
 
     socket.on('player:answer', (msg, cb) => {
       const pid = socket.data.playerId;
-      if (!game || !pid) return ack(cb, { accepted: false });
+      if (!game || !pid || !msg) return ack(cb, { accepted: false });
+      if (msg.at && (msg.at.quizName !== game.quizName || msg.at.slideId !== game.slide?.id)) {
+        return ack(cb, { accepted: false });
+      }
       const r = game.submitAnswer(pid, msg?.value, Date.now());
       ack(cb, { accepted: r.accepted, vote: Boolean(r.vote) });
       if (!r.accepted) return;
@@ -479,11 +484,23 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
       const pid = socket.data.playerId;
       if (!game || !pid) return;
       const stillHere = [...io.sockets.sockets.values()].some((s) => s !== socket && s.data.playerId === pid);
-      if (!stillHere) { game.setConnected(pid, false); broadcast(); }
+      if (!stillHere) {
+        game.setConnected(pid, false);
+        if (game.allAnswered()) {
+          commands.closeAnswers();
+          changed();
+        } else broadcast();
+      }
     });
   });
 
-  await new Promise((resolve) => server.listen(port, resolve));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
   baseUrl = defaultBaseUrl();
   const url = `http://localhost:${server.address().port}`;
 

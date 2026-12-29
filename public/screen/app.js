@@ -58,7 +58,7 @@ function render() {
   renderCornerQr();
   if (s.noGame) { show('waiting'); dropMedia(); return; }
   if (s.phase === 'lobby') { dropMedia(); renderLobby(); show('lobby'); }
-  else if (s.phase === 'scores' || s.phase === 'final') { renderScores(); show('scores'); player?.pause(); }
+  else if (s.phase === 'scores' || s.phase === 'final') { dropMedia(); renderScores(); show('scores'); }
   else { renderSlide(); show('slide'); }
   lastPhase = s.phase;
 }
@@ -68,6 +68,9 @@ function renderLobby() {
   const url = `${s.baseUrl}/play/`;
   $('#lobby-title').textContent = s.quizTitle;
   const img = $('#qr');
+  img.parentElement.classList.toggle('hidden', s.showQr === false);
+  $('#lobby .join-hint').classList.toggle('hidden', s.showQr === false);
+  $('#join-url').classList.toggle('hidden', s.showQr === false);
   const qrSrc = `/api/qr?text=${encodeURIComponent(url)}`;
   if (img.getAttribute('src') !== qrSrc) img.src = qrSrc;
   $('#join-url').textContent = url.replace(/^https?:\/\//, '');
@@ -90,6 +93,7 @@ function renderLobby() {
 // ---------- слайд ----------
 function dropMedia() {
   playerToken++;
+  blocked = false;
   player?.destroy();
   player = null;
   currentSlideId = null;
@@ -115,12 +119,17 @@ async function buildMedia(sl) {
   }
   const token = ++playerToken;
   const slideId = sl.id;
+  const report = (event) => {
+    if (token !== playerToken || !socket.connected) return;
+    if (event === 'blocked') blocked = true;
+    socket.emit('screen:video', { event, slideId });
+  };
   try {
     const p = await createPlayer(box, m, s.quizName, {
-      onPauseReached: () => socket.emit('screen:video', { event: 'reachedPause', slideId }),
-      onEnded: () => socket.emit('screen:video', { event: 'ended', slideId }),
-      onError: () => socket.emit('screen:video', { event: 'error', slideId }),
-      onBlocked: () => { blocked = true; socket.emit('screen:video', { event: 'blocked', slideId }); },
+      onPauseReached: () => report('reachedPause'),
+      onEnded: () => report('ended'),
+      onError: () => report('error'),
+      onBlocked: () => report('blocked'),
     });
     if (token !== playerToken) { p.destroy(); return; }
     player = p;
@@ -128,7 +137,7 @@ async function buildMedia(sl) {
   } catch {
     if (token !== playerToken) return;
     box.replaceChildren();
-    socket.emit('screen:video', { event: 'error', slideId });
+    report('error');
   }
 }
 

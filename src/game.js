@@ -308,9 +308,13 @@ export class Game {
       return { accepted: true, vote: true, allAnswered: false };
     }
     round.answers[playerId] = { value, at: now, autoCorrect, override: null, ...(team ? { team: team.id } : {}) };
-    const units = this.answerUnits(s.id);
-    const allAnswered = units.length > 0 && units.every(Boolean);
-    return { accepted: true, allAnswered };
+    return { accepted: true, allAnswered: this.allAnswered() };
+  }
+
+  allAnswered() {
+    if (this.phase !== 'question') return false;
+    const units = this.answerUnits(this.slide.id);
+    return units.length > 0 && units.every(Boolean);
   }
 
   closeAnswers() {

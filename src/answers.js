@@ -17,16 +17,16 @@ const HUNDREDS = {
 };
 const THOUSAND = new Set(['тысяча', 'тысячи', 'тысяч', 'тысячу']);
 
-const isNumWord = (w) => w in UNITS || w in TENS || w in HUNDREDS || THOUSAND.has(w);
+const isNumWord = (w) => Object.hasOwn(UNITS, w) || Object.hasOwn(TENS, w) || Object.hasOwn(HUNDREDS, w) || THOUSAND.has(w);
 
 export function ruWordsToNumber(words) {
   if (!words.length) return null;
   let total = 0;
   let current = 0;
   for (const w of words) {
-    if (w in UNITS) current += UNITS[w];
-    else if (w in TENS) current += TENS[w];
-    else if (w in HUNDREDS) current += HUNDREDS[w];
+    if (Object.hasOwn(UNITS, w)) current += UNITS[w];
+    else if (Object.hasOwn(TENS, w)) current += TENS[w];
+    else if (Object.hasOwn(HUNDREDS, w)) current += HUNDREDS[w];
     else if (THOUSAND.has(w)) { total += (current || 1) * 1000; current = 0; }
     else return null;
   }
@@ -37,6 +37,7 @@ export function normalize(s) {
   const base = String(s ?? '')
     .toLowerCase()
     .replace(/ё/g, 'е')
+    .replace(/(?<![\p{L}\p{N}])[-−]\s*(?=\d)/gu, ' минус ')
     .replace(/(\d)[\s  ](?=\d{3}(?!\d))/g, '$1') // «1 000» → «1000»
     .replace(/(\d),(\d)/g, '$1.$2') // «1,5» → «1.5»
     .replace(/(?<!\d)\.|\.(?!\d)/g, ' ') // точка остаётся только внутри числа
@@ -53,11 +54,11 @@ export function normalize(s) {
     else { flush(); out.push(w); }
   }
   flush();
-  return out.join(' ');
+  return out.join(' ').replace(/(^| )минус (?=\d)/g, '$1-');
 }
 
 export function extractNumber(s) {
-  const m = normalize(s).match(/\d+(?:\.\d+)?/);
+  const m = normalize(s).match(/-?\d+(?:\.\d+)?/);
   return m ? Number(m[0]) : null;
 }
 
@@ -95,6 +96,7 @@ export function isTextCorrect(answer, slide) {
     if (!e) return false;
     if (a === e) return true;
     if (/\d/.test(a) && /\d/.test(e)) return false;
-    return levenshtein(a, e) <= allowedTypos(e);
+    const tolerance = allowedTypos(e);
+    return tolerance > 0 && Math.abs(a.length - e.length) <= tolerance && levenshtein(a, e) <= tolerance;
   });
 }

@@ -17,7 +17,9 @@ function openBrowser(url) {
     : process.platform === 'darwin' ? ['open', [url]]
     : ['xdg-open', [url]];
   try {
-    spawn(cmd, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' }).unref();
+    const browser = spawn(cmd, args, { stdio: 'ignore', detached: true, windowsVerbatimArguments: process.platform === 'win32' });
+    browser.on('error', () => {});
+    browser.unref();
   } catch { /* браузер можно открыть вручную */ }
 }
 const shouldOpen = process.argv.includes('--open');

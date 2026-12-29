@@ -6,6 +6,10 @@ let quizName = null;
 let quiz = null;
 let sel = -1;
 let saveTimer = null;
+let saveQueue = Promise.resolve(true);
+let dirty = false;
+let saving = false;
+let openRequest = 0;
 let player = null;
 
 const ERR = { BadArchive: 'Это не файл квиза', BadName: 'Недопустимое имя: нельзя / \\ : * ? " < > | и точку в начале', Exists: 'Квиз с таким именем уже есть', NotFound: 'Квиз не найден', InUse: 'Этот квиз сейчас загружен в игру на пульте. Загрузите другой квиз и попробуйте снова.', LocalOnly: 'Редактор работает только на этом компьютере' };
@@ -51,24 +55,40 @@ function cleanQuiz(q) {
 }
 
 function changed() {
+  dirty = true;
   setSaveState('Сохраняю…');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 800);
   renderSlideList();
 }
 
-async function saveNow() {
+function saveNow() {
   clearTimeout(saveTimer);
   saveTimer = null;
-  if (!quizName) return;
-  try {
-    await api('PUT', qurl(quizName), cleanQuiz(quiz));
-    setSaveState('Сохранено ✓');
-  } catch (e) {
-    setSaveState('Ошибка сохранения: ' + e.message, true);
-  }
+  if (!quizName || !dirty) return saveQueue;
+  const url = qurl(quizName);
+  const snapshot = structuredClone(cleanQuiz(quiz));
+  dirty = false;
+  saving = true;
+  const pending = saveQueue.then(async () => {
+    try {
+      await api('PUT', url, snapshot);
+      if (saveQueue === pending && !dirty) setSaveState('Сохранено ✓');
+      return true;
+    } catch (e) {
+      if (saveQueue === pending) {
+        dirty = true;
+        setSaveState('Ошибка сохранения: ' + e.message, true);
+      }
+      return false;
+    } finally {
+      if (saveQueue === pending) saving = false;
+    }
+  });
+  saveQueue = pending;
+  return pending;
 }
-window.addEventListener('beforeunload', (e) => { if (saveTimer) { saveNow(); e.preventDefault(); } });
+window.addEventListener('beforeunload', (e) => { if (dirty || saving) { saveNow(); e.preventDefault(); } });
 
 // ---------- квизы ----------
 async function loadList() {
@@ -79,10 +99,16 @@ async function loadList() {
 }
 
 async function openQuiz(name) {
-  if (saveTimer) await saveNow();
+  const request = ++openRequest;
+  if (!await saveNow() || request !== openRequest) return;
+  let loaded;
   try {
-    quiz = await api('GET', qurl(name));
+    loaded = await api('GET', qurl(name));
   } catch (e) { toast(e.message); return; }
+  if (request !== openRequest) return;
+  if ((dirty || saving) && !await saveNow()) return;
+  if (request !== openRequest) return;
+  quiz = loaded;
   quizName = name;
   storage('editor.quiz', name);
   quiz.slides ??= [];
@@ -113,13 +139,13 @@ $('#new-quiz').addEventListener('click', async () => {
 $('#dup-quiz').addEventListener('click', async () => {
   const name = prompt('Название копии', `${quizName} (копия)`);
   if (!name?.trim()) return;
-  try { await saveNow(); await api('POST', qurl(quizName) + '/duplicate', { newName: name.trim() }); await openQuiz(name.trim()); toast('Копия создана', true); } catch (e) { toast(e.message); }
+  try { if (!await saveNow()) return; await api('POST', qurl(quizName) + '/duplicate', { newName: name.trim() }); await openQuiz(name.trim()); toast('Копия создана', true); } catch (e) { toast(e.message); }
 });
 $('#rename-quiz').addEventListener('click', async () => {
   const name = prompt('Новое название папки квиза', quizName);
   if (!name?.trim() || name.trim() === quizName) return;
   try {
-    await saveNow();
+    if (!await saveNow()) return;
     await api('POST', qurl(quizName) + '/rename', { newName: name.trim() });
     await openQuiz(name.trim());
   } catch (e) { toast(e.message); }
@@ -127,7 +153,7 @@ $('#rename-quiz').addEventListener('click', async () => {
 $('#del-quiz').addEventListener('click', async () => {
   if (!confirm(`Удалить квиз «${quizName}» вместе со всеми картинками и видео? Это нельзя отменить.`)) return;
   try {
-    clearTimeout(saveTimer); saveTimer = null;
+    if (!await saveNow()) return;
     await api('DELETE', qurl(quizName));
     quizName = null; quiz = null; sel = -1;
     storage('editor.quiz', null);
@@ -162,7 +188,7 @@ function renderSlideList() {
         h('button', { title: 'Копия', onclick: (e) => { e.stopPropagation(); quiz.slides.splice(i + 1, 0, { ...structuredClone(s), id: uid() }); sel = i + 1; changed(); renderForm(); } }, '⧉'),
         h('button', { title: 'Удалить', onclick: (e) => { e.stopPropagation(); if (!confirm('Удалить слайд?')) return; quiz.slides.splice(i, 1); sel = Math.min(sel, quiz.slides.length - 1); changed(); renderForm(); } }, '🗑')));
     el.addEventListener('dragstart', () => { dragFrom = i; el.classList.add('dragging'); });
-    el.addEventListener('dragend', () => el.classList.remove('dragging'));
+    el.addEventListener('dragend', () => { dragFrom = null; el.classList.remove('dragging'); });
     el.addEventListener('dragover', (e) => { if (dragFrom !== null) { e.preventDefault(); el.classList.add('drop-before'); } });
     el.addEventListener('dragleave', () => el.classList.remove('drop-before'));
     el.addEventListener('drop', (e) => {
@@ -266,6 +292,7 @@ function mediaSection(s, upd) {
       const isAudio = /\.(mp3|wav)$/i.test(file.name);
       const isVideo = file.type.startsWith('video/');
       if (!isAudio && !isVideo && !file.type.startsWith('image/')) return toast('Выберите картинку, видео, MP3 или WAV');
+      const owner = quiz;
       const fd = new FormData();
       fd.append('file', file);
       const xhr = new XMLHttpRequest();
@@ -275,6 +302,7 @@ function mediaSection(s, upd) {
       xhr.onload = () => {
         bar.classList.add('hidden');
         if (xhr.status !== 200) return toast('Не удалось загрузить файл');
+        if (quiz !== owner || !owner.slides.includes(s) || s.media) return;
         const { src } = JSON.parse(xhr.responseText);
         s.media = isVideo || isAudio ? { kind: isAudio ? 'audio' : 'video', source: 'file', src, start: 0, pauseAt: null, end: null } : { kind: 'image', src };
         upd(); renderForm();
@@ -322,12 +350,16 @@ function mediaSection(s, upd) {
   );
   const slideId = s.id;
   setTimeout(async () => {
+    if (!holder.isConnected) return;
+    const showError = () => {
+      if (holder.isConnected) holder.replaceChildren(h('div', { class: 'hint', style: { padding: '16px' } }, m.source === 'youtube' ? 'Не удалось загрузить YouTube. Время можно ввести вручную.' : 'Не удалось открыть медиафайл.'));
+    };
     try {
-      const p = await createPlayer(holder, m, quizName, { controls: true, onError: () => {} });
+      const p = await createPlayer(holder, m, quizName, { controls: true, onError: showError });
       if (quiz?.slides[sel]?.id !== slideId || !holder.isConnected) { p.destroy(); return; }
       player = p;
     } catch {
-      holder.replaceChildren(h('div', { class: 'hint', style: { padding: '16px' } }, m.source === 'youtube' ? 'Не удалось загрузить YouTube (нет интернета или видео запрещено встраивать). Время можно ввести вручную.' : 'Не удалось открыть медиафайл.'));
+      showError();
     }
   });
   return box;
@@ -342,7 +374,7 @@ loadList().then(() => {
 // ---------- перенос квизов ----------
 $('#export-quiz').addEventListener('click', async () => {
   if (!quizName) return;
-  await saveNow();
+  if (!await saveNow()) return;
   const a = h('a', { href: qurl(quizName) + '/export', download: `${quizName}.quiz.zip` });
   document.body.append(a);
   a.click();
@@ -392,7 +424,7 @@ async function loadSettings() {
 }
 
 async function setFolder(quizzesDir, copyExisting) {
-  await saveNow();
+  if (!await saveNow()) return;
   try {
     await api('PUT', '/api/settings', { quizzesDir, copyExisting });
   } catch (e) {

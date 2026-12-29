@@ -329,3 +329,67 @@ test('host can show/hide the join QR on the screen', async () => {
   await waitFor(screen, (st) => st.showQr === false);
   await waitFor(host, (st) => st.showQr === false);
 });
+
+test('a busy port rejects startup so the launcher can handle it', async () => {
+  const { srv, quizzesDir, dataDir } = await setup();
+  servers.push(srv);
+  await assert.rejects(createServer({ quizzesDir, dataDir, port: srv.port }), { code: 'EADDRINUSE' });
+});
+
+test('going back on the first question leaves its timer running', async () => {
+  const { srv, quizzesDir } = await setup();
+  servers.push(srv);
+  await saveQuiz(quizzesDir, 'Сервер', { ...quiz, slides: [{ ...quiz.slides[0], timeLimit: 0.1 }] });
+  const host = connect(srv.url);
+  await emit(host, 'host:hello');
+  for (const type of ['loadQuiz', 'next', 'startQuestion', 'prev']) {
+    assert.equal((await emit(host, 'host:cmd', { type, name: 'Сервер' })).ok, true);
+  }
+  await waitFor(host, (s) => s.phase === 'closed');
+});
+
+test('media ending before a configured pause opens the question', async () => {
+  const { srv, quizzesDir } = await setup();
+  servers.push(srv);
+  const media = { kind: 'audio', source: 'file', src: 'media/test.wav', pauseAt: 20 };
+  await saveQuiz(quizzesDir, 'Сервер', { ...quiz, slides: [{ ...quiz.slides[0], media }] });
+  const host = connect(srv.url);
+  const screen = connect(srv.url);
+  await emit(host, 'host:hello');
+  await emit(screen, 'screen:hello');
+  await emit(host, 'host:cmd', { type: 'loadQuiz', name: 'Сервер' });
+  await emit(host, 'host:cmd', { type: 'next' });
+  screen.emit('screen:video', { event: 'ended', slideId: 'c' });
+  await waitFor(host, (s) => s.phase === 'question');
+});
+
+test('invalid quiz structures are rejected before reaching the lobby', async () => {
+  const { srv } = await setup();
+  servers.push(srv);
+  for (const slides of [[null], [quiz.slides[0], quiz.slides[0]], [{ ...quiz.slides[0], options: {} }]]) {
+    const response = await fetch(srv.url + '/api/quizzes/' + encodeURIComponent('Сервер'), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...quiz, slides }),
+    });
+    assert.equal(response.status, 400);
+  }
+});
+
+test('answers close when the only player still expected to answer disconnects', async () => {
+  const { srv, quizzesDir } = await setup();
+  servers.push(srv);
+  await saveQuiz(quizzesDir, 'Сервер', { ...quiz, slides: [{ ...quiz.slides[0], timeLimit: null }] });
+  const host = connect(srv.url);
+  await emit(host, 'host:hello');
+  await emit(host, 'host:cmd', { type: 'loadQuiz', name: 'Сервер' });
+  const first = connect(srv.url);
+  const second = connect(srv.url);
+  await emit(first, 'player:join', { name: 'Аня' });
+  await emit(second, 'player:join', { name: 'Боря' });
+  await emit(host, 'host:cmd', { type: 'next' });
+  await emit(host, 'host:cmd', { type: 'startQuestion' });
+  assert.equal((await emit(first, 'player:answer', { value: 1 })).accepted, true);
+  second.close();
+  await waitFor(host, (s) => s.phase === 'closed');
+});
