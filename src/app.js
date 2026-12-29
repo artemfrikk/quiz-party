@@ -106,7 +106,12 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
     try {
       const q = req.body;
       if (!q || typeof q !== 'object' || !Array.isArray(q.slides)) throw new Error('BadQuiz');
-      await store.saveQuiz(quizzesDir, req.params.name, q);
+      const directory = quizzesDir;
+      await store.saveQuiz(directory, req.params.name, q);
+      if (directory === quizzesDir && game?.phase === 'lobby' && game.quizName === req.params.name) {
+        game.quiz = q;
+        changed();
+      }
       res.json({ ok: true });
     } catch (e) { httpError(res, e); }
   });
@@ -325,16 +330,28 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
       newGame(quiz, name);
       hasSavedGame = false;
     },
-    restartGame() {
-      if (game) {
-        newGame(game.quiz, game.quizName);
-      } else {
-        if (!hasSavedGame) throw new Error('NoGame');
-        const saved = JSON.parse(fs.readFileSync(savedFile, 'utf8'));
-        fs.copyFileSync(savedFile, path.join(dataDir, 'game-state.prev.json'));
-        newGame(saved.quiz, saved.quizName);
-        hasSavedGame = false;
+    async restartGame() {
+      const current = game;
+      if (!current && !hasSavedGame) throw new Error('NoGame');
+      const snapshot = current ?? JSON.parse(fs.readFileSync(savedFile, 'utf8'));
+      const { quizName, quiz: previousQuiz, phase, index } = snapshot;
+      const directory = quizzesDir;
+      let quiz;
+      try {
+        quiz = await store.loadQuiz(directory, quizName);
+      } catch (e) {
+        if (e.message !== 'NotFound') throw e;
+        quiz = previousQuiz;
       }
+      if (game !== current || quizzesDir !== directory ||
+          (current && (current.quizName !== quizName || current.phase !== phase || current.index !== index))) {
+        throw new Error('Stale');
+      }
+      if (!current) fs.copyFileSync(savedFile, path.join(dataDir, 'game-state.prev.json'));
+      // Редактор мог сохранить более свежую версию в лобби, пока читался файл.
+      if (current && current.quiz !== previousQuiz) quiz = current.quiz;
+      newGame(quiz, quizName);
+      hasSavedGame = false;
     },
     async resume() {
       const data = JSON.parse(await fsp.readFile(savedFile, 'utf8'));

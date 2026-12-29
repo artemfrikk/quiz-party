@@ -95,6 +95,45 @@ test('restart lets a player answer a previously completed question again', async
   }
 });
 
+test('editor saves update the lobby and restart loads edits made during play', async () => {
+  const { srv } = await setup();
+  servers.push(srv);
+  const host = connect(srv.url);
+  await emit(host, 'host:hello');
+  const command = async (type, args = {}) => {
+    assert.equal((await emit(host, 'host:cmd', { type, ...args })).ok, true);
+  };
+  const saveFromEditor = async (slides) => {
+    const response = await fetch(srv.url + '/api/quizzes/' + encodeURIComponent('Сервер'), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...quiz, slides }),
+    });
+    assert.equal(response.status, 200);
+  };
+  await command('loadQuiz', { name: 'Сервер' });
+  const phone = connect(srv.url);
+  assert.equal((await emit(phone, 'player:join', { name: 'Аня' })).ok, true);
+
+  const added = { ...quiz.slides[0], id: 'new', text: 'Новый вопрос' };
+  await saveFromEditor([added, ...quiz.slides]);
+  await waitFor(host, (s) => s.phase === 'lobby' && s.total === 2);
+  await command('next');
+  await command('startQuestion');
+  await waitFor(phone, (s) => s.slide?.text === 'Новый вопрос');
+
+  const updated = { ...added, text: 'Вопрос после правки' };
+  await saveFromEditor([updated, ...quiz.slides]);
+  const active = await emit(host, 'host:hello');
+  assert.equal(active.ok, true);
+  assert.equal(host.states.at(-1).slide.text, 'Новый вопрос');
+
+  await command('restartGame');
+  await command('next');
+  await command('startQuestion');
+  await waitFor(phone, (s) => s.slide?.text === 'Вопрос после правки');
+});
+
 test('http endpoints', async () => {
   const { srv } = await setup();
   servers.push(srv);
