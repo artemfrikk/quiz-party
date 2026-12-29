@@ -27,7 +27,7 @@ const UA = { 'user-agent': 'quiz-party-updater', accept: 'application/vnd.github
 
 // null — обновления нет; иначе {version, notes, zipUrl, shaUrl}
 export async function checkForUpdate({ repo, current, fetchImpl = fetch }) {
-  const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, { headers: UA });
+  const res = await fetchImpl(`https://api.github.com/repos/${repo}/releases/latest`, { headers: UA, signal: AbortSignal.timeout(3500) });
   if (res.status === 404) return null; // релизов ещё нет
   if (!res.ok) throw new Error(`GitHub: HTTP ${res.status}`);
   const rel = await res.json();
@@ -42,10 +42,10 @@ export async function checkForUpdate({ repo, current, fetchImpl = fetch }) {
 export async function downloadUpdate(info, dir, fetchImpl = fetch) {
   await fsp.mkdir(dir, { recursive: true });
   const file = path.join(dir, assetName(info.version));
-  const shaRes = await fetchImpl(info.shaUrl, { headers: { 'user-agent': UA['user-agent'] } });
+  const shaRes = await fetchImpl(info.shaUrl, { headers: { 'user-agent': UA['user-agent'] }, signal: AbortSignal.timeout(30000) });
   if (!shaRes.ok) throw new Error(`Контрольная сумма: HTTP ${shaRes.status}`);
   const expected = (await shaRes.text()).trim().split(/\s+/)[0].toLowerCase();
-  const res = await fetchImpl(info.zipUrl, { headers: { 'user-agent': UA['user-agent'] } });
+  const res = await fetchImpl(info.zipUrl, { headers: { 'user-agent': UA['user-agent'] }, signal: AbortSignal.timeout(30000) });
   if (!res.ok) throw new Error(`Скачивание: HTTP ${res.status}`);
   await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(file));
   const h = createHash('sha256');

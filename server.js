@@ -22,19 +22,24 @@ function openBrowser(url) {
     browser.unref();
   } catch { /* браузер можно открыть вручную */ }
 }
-const shouldOpen = process.argv.includes('--open');
+const firstLaunch = process.argv.includes('--open');
+const reopenFile = path.join(here, 'data', 'open-after-update');
+const shouldOpen = firstLaunch || fs.existsSync(reopenFile);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8'));
-try { cleanupLeftovers(here); } catch { /* не страшно */ }
 // Код 42 — сигнал start.bat/start.command запустить сервер заново (уже с новой версией)
 // В папке с кодом (есть .git) не обновляемся: это заменило бы node_modules без пакетов для разработки
 const isDevCheckout = fs.existsSync(path.join(here, '.git'));
 const update = pkg.updateRepo && !isDevCheckout ? {
   current: pkg.version,
+  automatic: firstLaunch,
   check: () => checkForUpdate({ repo: pkg.updateRepo, current: pkg.version }),
   download: (info, dir) => downloadUpdate(info, dir),
   apply: (zip) => applyUpdate(here, zip),
-  restart: () => { console.log('\nОбновление установлено, перезапускаю…\n'); process.exit(42); },
+  restart: (automatic = false) => {
+    if (automatic) fs.writeFileSync(reopenFile, '1');
+    console.log('\nОбновление установлено, перезапускаю…\n'); process.exit(42);
+  },
 } : null;
 
 try {
@@ -44,6 +49,13 @@ try {
   console.log(`  Редактор квизов:  ${srv.url}/editor/`);
   for (const a of getLanAddresses()) console.log(`  Для телефонов (${a.name}): http://${a.address}:${srv.port}/play/`);
   console.log('\nНе закрывайте это окно во время игры.\n');
+  // Только экземпляр, занявший порт, может очищать папки обновлений.
+  try { cleanupLeftovers(here); } catch { /* удалим при следующем запуске */ }
+  if (fs.existsSync(reopenFile)) fs.unlinkSync(reopenFile);
+  if (update?.automatic) {
+    console.log('Проверяю обновления…');
+    await srv.startupUpdate;
+  }
   if (shouldOpen) openBrowser(hostUrl);
 } catch (e) {
   if (e.code === 'EADDRINUSE') {

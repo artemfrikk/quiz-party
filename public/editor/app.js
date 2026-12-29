@@ -56,6 +56,8 @@ function cleanQuiz(q) {
 
 function changed() {
   dirty = true;
+  const count = $('#quiz-list .item.on .tag');
+  if (count) count.textContent = quiz.slides.length;
   setSaveState('Сохраняю…');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(saveNow, 800);

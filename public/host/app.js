@@ -102,13 +102,30 @@ function renderQrToggle(st) {
 $('#toggle-qr').addEventListener('click', () => cmd('setShowQr', { on: s?.showQr === false }));
 
 // ---------- верхняя панель ----------
+function quizLabel(name, count) {
+  return `${name} (${count} ${plural(count, 'слайд', 'слайда', 'слайдов')})`;
+}
+
+function updateCount(name, count) {
+  const option = [...$('#quiz-select').options].find((item) => item.value === name);
+  if (!option) return false;
+  const label = quizLabel(name, count);
+  if (option.textContent !== label) option.textContent = label;
+  return true;
+}
+
+socket.on('quiz:saved', ({ name, count }) => {
+  if (!updateCount(name, count)) loadQuizList();
+});
+
 async function loadQuizList() {
   try {
     const list = await (await fetch('/api/quizzes')).json();
     const sel = $('#quiz-select');
-    const cur = s?.quizName ?? sel.value;
-    sel.replaceChildren(...list.map((q) => h('option', { value: q.name }, `${q.name} (${q.slideCount} ${plural(q.slideCount, 'слайд', 'слайда', 'слайдов')})`)));
+    const cur = sel.value || s?.quizName;
+    sel.replaceChildren(...list.map((q) => h('option', { value: q.name }, quizLabel(q.name, q.slideCount))));
     if (cur && list.some((q) => q.name === cur)) sel.value = cur;
+    if (s?.phase === 'lobby') updateCount(s.quizName, s.total);
   } catch { /* сервер недоступен */ }
 }
 $('#quiz-select').addEventListener('focus', loadQuizList);
@@ -234,7 +251,8 @@ function mediaLine(m) {
 function renderGame() {
   const sl = s.slide;
   const inGame = s.index >= 0 && s.phase !== 'lobby';
-  $('#slide-title').textContent = inGame ? `Слайд ${s.index + 1} из ${s.total} · ${PHASE[s.phase]}` : PHASE[s.phase];
+  const heading = s.phase === 'lobby' ? quizLabel(PHASE.lobby, s.total) : PHASE[s.phase];
+  $('#slide-title').textContent = inGame ? `Слайд ${s.index + 1} из ${s.total} · ${PHASE[s.phase]}` : heading;
 
   const jump = $('#jump');
   const jumpKey = JSON.stringify(s.slides.map((x) => [x.type, x.text]));
@@ -400,6 +418,7 @@ function render() {
   $('#main').classList.toggle('hidden', Boolean(s.noGame));
   if (s.noGame) return;
   if ($('#quiz-select').value !== s.quizName && [...$('#quiz-select').options].some((o) => o.value === s.quizName)) $('#quiz-select').value = s.quizName;
+  if (s.phase === 'lobby') updateCount(s.quizName, s.total);
   renderPeople();
   renderGame();
   renderScore();

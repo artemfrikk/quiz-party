@@ -116,7 +116,9 @@ test('editor saves update the lobby and restart loads edits made during play', a
   assert.equal((await emit(phone, 'player:join', { name: 'Аня' })).ok, true);
 
   const added = { ...quiz.slides[0], id: 'new', text: 'Новый вопрос' };
+  const saved = new Promise((resolve) => host.once('quiz:saved', resolve));
   await saveFromEditor([added, ...quiz.slides]);
+  assert.deepEqual(await saved, { name: 'Сервер', count: 2 });
   await waitFor(host, (s) => s.phase === 'lobby' && s.total === 2);
   await command('next');
   await command('startQuestion');
@@ -393,3 +395,59 @@ test('answers close when the only player still expected to answer disconnects', 
   second.close();
   await waitFor(host, (s) => s.phase === 'closed');
 });
+
+test('lobby resumes the latest 32 slides and keeps its players', async () => {
+  const first = await setup();
+  const slides = Array.from({ length: 32 }, (_, i) => ({ ...quiz.slides[0], id: String(i), text: 'Вопрос ' + (i + 1) }));
+  await saveQuiz(first.quizzesDir, 'Сервер', { ...quiz, slides: slides.slice(0, 2) });
+  const host = connect(first.srv.url);
+  await emit(host, 'host:hello');
+  await emit(host, 'host:cmd', { type: 'loadQuiz', name: 'Сервер' });
+  assert.equal(host.states.at(-1).total, 2);
+  const player = connect(first.srv.url);
+  await emit(player, 'player:join', { name: 'Аня' });
+  player.close();
+  host.close();
+  await first.srv.close();
+  await saveQuiz(first.quizzesDir, 'Сервер', { ...quiz, slides });
+  const srv = await createServer({ quizzesDir: first.quizzesDir, dataDir: first.dataDir, port: 0 });
+  servers.push(srv);
+  const next = connect(srv.url);
+  await emit(next, 'host:hello');
+  await emit(next, 'host:cmd', { type: 'resume' });
+  assert.equal(next.states.at(-1).players[0].name, 'Аня');
+  assert.equal(next.states.at(-1).total, 32);
+  await emit(next, 'host:cmd', { type: 'restartGame' });
+  assert.equal(next.states.at(-1).total, 32);
+  await emit(next, 'host:cmd', { type: 'goTo', index: 31 });
+  assert.equal(next.states.at(-1).slide.text, 'Вопрос 32');
+});
+
+for (const scenario of ['idle', 'editor', 'game', 'offline']) {
+  test('automatic update at startup: ' + scenario, async () => {
+    const quizzesDir = await fs.mkdtemp(path.join(os.tmpdir(), 'auto-q-'));
+    const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'auto-d-'));
+    await saveQuiz(quizzesDir, 'Сервер', quiz);
+    const calls = [];
+    const check = Promise.withResolvers();
+    const update = {
+      current: '1.0.0', automatic: true,
+      check: () => check.promise,
+      download: async () => { calls.push('download'); return path.join(dataDir, 'update.zip'); },
+      apply: async () => { calls.push('apply'); },
+      restart: () => calls.push('restart'),
+    };
+    const srv = await createServer({ quizzesDir, dataDir, port: 0, update });
+    servers.push(srv);
+    if (scenario === 'editor') await fetch(srv.url + '/editor/');
+    if (scenario === 'game') {
+      const host = connect(srv.url);
+      await emit(host, 'host:hello');
+      await emit(host, 'host:cmd', { type: 'loadQuiz', name: 'Сервер' });
+    }
+    if (scenario === 'offline') check.reject(new Error('offline'));
+    else check.resolve({ version: '1.0.1' });
+    await srv.startupUpdate;
+    assert.deepEqual(calls, scenario === 'idle' ? ['download', 'apply', 'restart'] : []);
+  });
+}

@@ -77,6 +77,11 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
   const localOnly = (req, res, next) => (isLocal(req.socket.remoteAddress) ? next() : res.status(403).json({ error: 'LocalOnly' }));
 
   app.get('/', (req, res) => res.redirect(302, '/host/'));
+  let startupInUse = false;
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/editor') || req.method !== 'GET') startupInUse = true;
+    next();
+  });
   app.use(express.static(publicDir));
 
   app.get('/quizzes/:name/media/:file', (req, res) => {
@@ -108,6 +113,7 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
       if (!store.isQuiz(q)) throw new Error('BadQuiz');
       const directory = quizzesDir;
       await store.saveQuiz(directory, req.params.name, q);
+      if (directory === quizzesDir) io.to('host').emit('quiz:saved', { name: req.params.name, count: q.slides.length });
       if (directory === quizzesDir && game?.phase === 'lobby' && game.quizName === req.params.name) {
         game.quiz = q;
         changed();
@@ -221,7 +227,36 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
     }
     updateState.checkedAt = Date.now();
   }
-  checkUpdate(true).then(() => broadcast(), () => {});
+  async function installUpdate(info, automatic) {
+    const zip = await update.download(info, path.join(dataDir, 'tmp'));
+    try {
+      if (automatic && (startupInUse || game)) return false;
+      updateState.busy = true;
+      await update.apply(zip);
+      return true;
+    } finally {
+      await fsp.rm(zip, { force: true }).catch(() => {});
+    }
+  }
+
+  async function checkAtStartup() {
+    await checkUpdate(true);
+    if (update?.automatic && updateState.available && !startupInUse && !game && !updateState.busy) {
+      updateState.downloading = true;
+      try {
+        if (await installUpdate(updateState.available, true)) {
+          update.restart(true);
+          return;
+        }
+      } catch (e) {
+        updateState.busy = false;
+        console.error('Автообновление отложено:', e.message);
+      } finally {
+        updateState.downloading = false;
+      }
+    }
+    broadcast();
+  }
   api.get('/update', async (req, res) => {
     if (!update) return res.json({ enabled: false });
     await checkUpdate(req.query.refresh === '1');
@@ -230,15 +265,13 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
   api.post('/update', async (req, res) => {
     if (!update) return res.status(404).json({ error: 'NoUpdater' });
     if (game && !['lobby', 'final'].includes(game.phase)) return res.status(409).json({ error: 'GameRunning' });
-    if (updateState.busy) return res.status(409).json({ error: 'Busy' });
+    if (updateState.busy || updateState.downloading) return res.status(409).json({ error: 'Busy' });
     updateState.busy = true;
     try {
       if (!updateState.available) await checkUpdate(true);
       const info = updateState.available;
       if (!info) { updateState.busy = false; return res.status(404).json({ error: 'NoUpdate' }); }
-      const zip = await update.download(info, path.join(dataDir, 'tmp'));
-      await update.apply(zip);
-      await fsp.rm(zip, { force: true }).catch(() => {});
+      await installUpdate(info, false);
       save();
       res.json({ ok: true, version: info.version });
       setTimeout(() => update.restart(), 500);
@@ -322,6 +355,15 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
     clearTimeout(timer);
   }
 
+  async function latestQuiz(directory, name, fallback) {
+    try {
+      return await store.loadQuiz(directory, name);
+    } catch (e) {
+      if (e.message !== 'NotFound') throw e;
+      return fallback;
+    }
+  }
+
   const commands = {
     async loadQuiz({ name }) {
       const quiz = await store.loadQuiz(quizzesDir, name);
@@ -336,13 +378,7 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
       const snapshot = current ?? JSON.parse(fs.readFileSync(savedFile, 'utf8'));
       const { quizName, quiz: previousQuiz, phase, index } = snapshot;
       const directory = quizzesDir;
-      let quiz;
-      try {
-        quiz = await store.loadQuiz(directory, quizName);
-      } catch (e) {
-        if (e.message !== 'NotFound') throw e;
-        quiz = previousQuiz;
-      }
+      let quiz = await latestQuiz(directory, quizName, previousQuiz);
       if (game !== current || quizzesDir !== directory ||
           (current && (current.quizName !== quizName || current.phase !== phase || current.index !== index))) {
         throw new Error('Stale');
@@ -355,7 +391,10 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
     },
     async resume() {
       const data = JSON.parse(await fsp.readFile(savedFile, 'utf8'));
-      game = Game.fromJSON(data);
+      const directory = quizzesDir;
+      const quiz = data.phase === 'lobby' ? await latestQuiz(directory, data.quizName, data.quiz) : data.quiz;
+      if (game || directory !== quizzesDir) throw new Error('Stale');
+      game = Game.fromJSON(data, quiz);
       hasSavedGame = false;
       for (const s of io.sockets.sockets.values()) {
         if (s.data.role === 'player' && game.players.has(s.data.playerId)) game.setConnected(s.data.playerId, true);
@@ -410,6 +449,7 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
 
     socket.on('host:cmd', async (msg, cb) => {
       if (socket.data.role !== 'host') return ack(cb, { ok: false, error: 'NotHost' });
+      startupInUse = true;
       if (updateState.busy) return ack(cb, { ok: false, error: 'Updating' });
       const fn = Object.hasOwn(commands, msg?.type) ? commands[msg.type] : null;
       // защита от двойного нажатия: команда относится к состоянию, которое ведущий видел
@@ -507,6 +547,7 @@ export async function createServer({ quizzesDir: defaultQuizzesDir, dataDir, por
   return {
     url,
     port: server.address().port,
+    startupUpdate: checkAtStartup(),
     async close() {
       clearTimeout(timer);
       io.close();
